@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helpers ──────────────────────────────────────────────
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isAdmin() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+    }
+
+    // ── Users ─────────────────────────────────────────────────
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // ── Items ─────────────────────────────────────────────────
+    match /items/{itemId} {
+      allow read: if true;           // public read
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() && (
+        resource.data.postedById == request.auth.uid || isAdmin()
+      );
+      allow delete: if isSignedIn() && (
+        resource.data.postedById == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ── Claims ────────────────────────────────────────────────
+    match /claims/{claimId} {
+      allow read: if isSignedIn() && (
+        resource.data.claimedById == request.auth.uid ||
+        // item owner can read claims on their item
+        get(/databases/$(database)/documents/items/$(resource.data.itemId)).data.postedById == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn();
+      allow update: if isAdmin() || (
+        // item owner can approve/reject
+        isSignedIn() &&
+        get(/databases/$(database)/documents/items/$(resource.data.itemId)).data.postedById == request.auth.uid
+      );
+      allow delete: if isAdmin();
+    }
+
+    // ── Chats ─────────────────────────────────────────────────
+    match /chats/{chatId} {
+      allow read, write: if isSignedIn() &&
+        request.auth.uid in resource.data.participantIds;
+      allow create: if isSignedIn();
+
+      match /messages/{msgId} {
+        allow read: if isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+        allow create: if isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+        allow update, delete: if false; // messages are immutable
+      }
+    }
+
+    // ── Notifications ─────────────────────────────────────────
+    match /notifications/{notifId} {
+      allow read: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if isSignedIn();
+      allow update: if isOwner(resource.data.userId);
+      allow delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+  }
+}
